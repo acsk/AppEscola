@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Search,
   ClipboardCheck,
+  ClipboardPen,
   ClipboardList,
   Copy,
   CreditCard,
@@ -104,6 +105,7 @@ export default function Sidebar({
   canManageAi = false,
   canManageEmail = false,
   canManageExams = false,
+  canManagePartialResults = false,
   canSendNotifications = false,
   canViewFinance = false,
   biSections = [],
@@ -197,6 +199,7 @@ export default function Sidebar({
             ]
           : []),
         { id: "avaliacoes-oficiais", label: "Avaliações presenciais", icon: ClipboardCheck },
+        ...(canManagePartialResults ? [{ id: "resultados-parciais", label: "Resultados parciais", icon: ClipboardPen }] : []),
         { id: "provas-anteriores", label: "Provas e materiais", icon: Archive },
         { id: "matriculas", label: "Matrículas", icon: ClipboardList },
       ],

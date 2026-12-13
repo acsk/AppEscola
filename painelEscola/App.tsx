@@ -39,6 +39,7 @@ import {
   OfficialAssessmentFormScreen,
 } from "./screens/avaliacoes-oficiais";
 import { PastExamsScreen } from "./screens/provas-anteriores";
+import { PartialExamsScreen, PartialExamFormScreen } from "./screens/resultados-parciais";
 import TenantsScreen from "./screens/tenants/TenantsScreen";
 import ExamTypesScreen from "./screens/admin/ExamTypesScreen";
 import { QuestionBankScreen, QuestionClassifyScreen, QuestionEditScreen, QuestionTaxonomyScreen } from "./screens/banco-questoes";
@@ -160,6 +161,8 @@ const SCREEN_SLUGS = [
   "simulados-tentativas",
   "avaliacoes-oficiais",
   "avaliacoes-oficiais-form",
+  "resultados-parciais",
+  "resultados-parciais-form",
   "provas-anteriores",
   "tenants",
   "tipos-prova",
@@ -280,6 +283,14 @@ function hashToNav(hash: string): NavState {
     const id = parseInt(seg1, 10);
     if (!isNaN(id)) return { screen: "simulados-form", params: { examId: id, ...listQuery } };
     return { screen: "simulados", params: query ? { query } : undefined };
+  }
+
+  if (seg0 === "resultados-parciais") {
+    if (!seg1) return { screen: "resultados-parciais" };
+    if (seg1 === "nova") return { screen: "resultados-parciais-form", params: { examId: null } };
+    const id = parseInt(seg1, 10);
+    if (!isNaN(id)) return { screen: "resultados-parciais-form", params: { examId: id } };
+    return { screen: "resultados-parciais" };
   }
 
   if (seg0 === "avaliacoes-oficiais") {
@@ -454,6 +465,10 @@ function navToHash(nav: NavState): string {
     const base = status ? `#/simulados/tentativas/${status}` : "#/simulados/tentativas";
     return query ? `${base}?${query}` : base;
   }
+  if (nav.screen === "resultados-parciais-form") {
+    const id = nav.params?.examId as number | null | undefined;
+    return id != null ? `#/resultados-parciais/${id}` : "#/resultados-parciais/nova";
+  }
   if (nav.screen === "avaliacoes-oficiais-form") {
     const id = nav.params?.assessmentId as number | null | undefined;
     return id != null ? `#/avaliacoes-oficiais/${id}` : "#/avaliacoes-oficiais/nova";
@@ -625,7 +640,10 @@ function AppContent() {
   // Sync nav when user presses browser back/forward
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onHashChange = () => setNav(hashToNav(window.location.hash));
+    // Se o hash veio do próprio navigate(), mantém o estado atual: ele pode ter
+    // parâmetros que não vão para a URL (ex.: mensagem de sucesso).
+    const onHashChange = () =>
+      setNav((prev) => (navToHash(prev) === window.location.hash ? prev : hashToNav(window.location.hash)));
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -916,6 +934,8 @@ function AppContent() {
   // E-mail de envio da escola: só admin (e super admin em acesso assistido); a API valida.
   const canManageEmail = user?.role === "super_admin" || user?.role === "admin";
   const canManageExams = roleCanManageExams(user?.role);
+  // Mesmos papéis que a API aceita em /partial-exams.
+  const canManagePartialResults = ["admin", "coordenador", "secretaria", "super_admin"].includes(user?.role ?? "");
   const canViewFinance = roleCanViewFinance(user?.role);
   const canSendNotifications =
     user?.role === "super_admin" ||
@@ -962,6 +982,8 @@ function AppContent() {
     ? "questoes"
     : nav.screen.startsWith("avaliacoes-oficiais")
     ? "avaliacoes-oficiais"
+    : nav.screen.startsWith("resultados-parciais")
+    ? "resultados-parciais"
     : nav.screen.startsWith("tipos-prova")
     ? "tipos-prova"
     : nav.screen.startsWith("tenants")
@@ -1188,6 +1210,19 @@ function AppContent() {
       case "pagamentos": return <PaymentProvidersScreen />;
       case "simulados": return <ExamsScreen navigate={navigate} />;
       case "avaliacoes-oficiais": return <OfficialAssessmentsScreen navigate={navigate} />;
+      case "resultados-parciais":
+        return canManagePartialResults ? <PartialExamsScreen navigate={navigate} /> : <DashboardScreen navigate={navigate} />;
+      case "resultados-parciais-form":
+        return canManagePartialResults ? (
+          <PartialExamFormScreen
+            key={String(nav.params?.examId ?? "nova")}
+            navigate={navigate}
+            examId={(nav.params?.examId as number | null) ?? null}
+            flashMessage={(nav.params?.success as string | undefined) ?? ""}
+          />
+        ) : (
+          <DashboardScreen navigate={navigate} />
+        );
       case "provas-anteriores": return <PastExamsScreen navigate={navigate} />;
       case "configuracoes-cobranca": return <BillingSettingsScreen />;
       case "configuracoes-tema-mobile": return <MobileThemeSettingsScreen />;
@@ -1346,6 +1381,7 @@ function AppContent() {
             canManageAi={canManageUsers}
             canManageEmail={canManageEmail}
             canManageExams={canManageExams}
+            canManagePartialResults={canManagePartialResults}
             canSendNotifications={canSendNotifications}
             canViewFinance={canViewFinance}
             biSections={biSections}
@@ -1372,6 +1408,7 @@ function AppContent() {
               canManageAi={canManageUsers}
               canManageEmail={canManageEmail}
               canManageExams={canManageExams}
+              canManagePartialResults={canManagePartialResults}
               canSendNotifications={canSendNotifications}
               canViewFinance={canViewFinance}
               biSections={biSections}

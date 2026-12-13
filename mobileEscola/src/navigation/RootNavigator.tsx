@@ -26,6 +26,14 @@ const linking: LinkingOptions<any> = {
           tenantSlug: (slug: string) => slug,
         },
       },
+      // Página pública: responsáveis publicam a nota parcial (ex.: /meu-curso/resultado-parcial/cpm-2026).
+      PartialResult: {
+        path: ':tenantSlug/resultado-parcial/:examKey',
+        parse: {
+          tenantSlug: (slug: string) => slug,
+          examKey: (key: string) => key,
+        },
+      },
       AlunoTabs: {
         screens: {
           Home:       'home',

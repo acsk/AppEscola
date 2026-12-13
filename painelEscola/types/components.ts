@@ -25,6 +25,8 @@ export type SidebarProps = {
   /** Configurações → E-mail (admin e super admin). */
   canManageEmail?: boolean;
   canManageExams?: boolean;
+  /** Resultados parciais (admin, coordenação, secretaria). */
+  canManagePartialResults?: boolean;
   canSendNotifications?: boolean;
   canViewFinance?: boolean;
   /** Seções liberadas da Inteligência Educacional (vindas de /bi/meta). */

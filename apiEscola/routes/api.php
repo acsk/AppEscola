@@ -73,6 +73,8 @@ use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\PaymentProviderController;
 use App\Http\Controllers\Api\PaymentProvidersController;
 use App\Http\Controllers\Api\PublicRegistrationController;
+use App\Http\Controllers\Api\PublicPartialResultController;
+use App\Http\Controllers\Api\PartialExamController;
 use App\Http\Controllers\Api\ReceiptController;
 use App\Http\Controllers\Api\UserManagementController;
 use App\Http\Controllers\Api\NotificationBroadcastController;
@@ -125,6 +127,16 @@ Route::prefix('public/{tenant_slug}')
     ->group(function () {
         Route::get('/courses',  [PublicRegistrationController::class, 'courses']);
         Route::post('/register', [PublicRegistrationController::class, 'register']);
+    });
+
+// Resultado parcial enviado pelos responsáveis (ex.: CPM 2026) — público, sem login e confidencial:
+// não lista alunos; o responsável só vê o próprio envio com o código de edição.
+Route::prefix('public/{tenant_slug}/partial-results/{exam_slug}')
+    ->where(['exam_slug' => '[a-z0-9-]+'])
+    ->group(function () {
+        Route::get('/', [PublicPartialResultController::class, 'show'])->middleware('throttle:60,1,partial-results-read');
+        Route::post('/', [PublicPartialResultController::class, 'store'])->middleware('throttle:10,1,partial-results-write');
+        Route::post('/mine', [PublicPartialResultController::class, 'mine'])->middleware('throttle:10,1,partial-results-write');
     });
 
 // Versões dos apps (público — atualizado a cada build)
@@ -580,6 +592,12 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnforceAccountStatus::cl
     Route::post('official-assessments/{officialAssessment}/grades', [OfficialAssessmentController::class, 'upsertGrades']);
     Route::post('official-assessments/{officialAssessment}/publish', [OfficialAssessmentController::class, 'publish']);
     Route::get('students/{student}/report-card', [OfficialAssessmentController::class, 'studentReportCard']);
+
+    // Resultados parciais (provas externas com notas enviadas pelos responsáveis)
+    Route::apiResource('partial-exams', PartialExamController::class)->whereNumber('partial_exam');
+    Route::get('partial-exams/{partialExam}/results', [PartialExamController::class, 'results'])->whereNumber('partialExam');
+    Route::delete('partial-exams/{partialExam}/results/{result}', [PartialExamController::class, 'destroyResult'])
+        ->whereNumber('partialExam')->whereNumber('result');
 
     // Simulados
     Route::middleware('feature:exams')->group(function () {
