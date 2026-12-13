@@ -14,6 +14,13 @@ export interface PartialExamSubject {
   max_score: number;
 }
 
+/** Tipo de prova da inscrição (ex.: Público). O responsável escolhe um quando a prova tem tipos. */
+export interface PartialExamType {
+  id: number;
+  name: string;
+  description: string | null;
+}
+
 export interface PartialExamInfo {
   title: string;
   school_name: string | null;
@@ -22,10 +29,13 @@ export interface PartialExamInfo {
   accepts_submissions: boolean;
   closes_at: string | null;
   subjects: PartialExamSubject[];
+  /** Vazio: a prova não pede tipo. */
+  types: PartialExamType[];
 }
 
 export interface OwnPartialResult {
   student_name: string;
+  type: { id: number; name: string } | null;
   total_score: number;
   /** id da disciplina da prova => nota */
   scores: Record<string, number>;
@@ -35,6 +45,7 @@ export interface OwnPartialResult {
 export interface PartialResultSubmit {
   student_name: string;
   guardian_name: string;
+  type_id?: number;
   scores: Record<string, string>;
   consent: boolean;
   edit_code?: string;

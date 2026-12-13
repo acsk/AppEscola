@@ -34,6 +34,8 @@ class SubmitPartialExamResultRequest extends FormRequest
         return [
             'student_name' => PartialExamNameRule::rules(),
             'guardian_name' => PartialExamNameRule::rules(),
+            // Tipo de prova da inscrição; obrigatório quando a prova tem tipos (conferido no service).
+            'type_id' => ['nullable', 'integer'],
             'scores' => ['required', 'array', 'max:30'],
             'scores.*' => ['nullable'],
             'consent' => ['accepted'],

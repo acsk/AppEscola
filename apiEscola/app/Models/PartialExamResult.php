@@ -12,6 +12,7 @@ class PartialExamResult extends Model
     protected $fillable = [
         'tenant_id',
         'partial_exam_id',
+        'partial_exam_type_id',
         'student_name',
         'student_name_key',
         'total_score',
@@ -35,6 +36,11 @@ class PartialExamResult extends Model
     public function exam(): BelongsTo
     {
         return $this->belongsTo(PartialExam::class, 'partial_exam_id');
+    }
+
+    public function type(): BelongsTo
+    {
+        return $this->belongsTo(PartialExamType::class, 'partial_exam_type_id');
     }
 
     public function scores(): HasMany

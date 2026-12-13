@@ -52,7 +52,7 @@ class PartialExamController extends Controller
     public function show(Request $request, PartialExam $partialExam): JsonResponse
     {
         $this->authorizeExam($request, $partialExam);
-        $partialExam->load('subjects')->loadCount('results');
+        $partialExam->load(['subjects', 'types'])->loadCount('results');
 
         return $this->success($this->service->examPayload($partialExam), 'Prova carregada.');
     }
@@ -76,7 +76,8 @@ class PartialExamController extends Controller
     public function results(Request $request, PartialExam $partialExam): JsonResponse
     {
         $this->authorizeExam($request, $partialExam);
-        $page = $this->service->results($partialExam, $request->query('search'), $this->perPage($request));
+        $typeId = (int) $request->query('type_id') ?: null;
+        $page = $this->service->results($partialExam, $request->query('search'), $typeId, $this->perPage($request));
 
         return $this->success([
             'data' => collect($page->items())->map(fn (PartialExamResult $r) => $this->service->resultPayload($r))->values(),

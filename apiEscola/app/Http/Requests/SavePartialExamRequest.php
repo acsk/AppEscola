@@ -32,6 +32,20 @@ class SavePartialExamRequest extends FormRequest
             ]);
         }
 
+        $types = $this->input('types');
+        if (is_array($types)) {
+            $this->merge([
+                'types' => array_values(array_map(function ($row) {
+                    if (is_array($row)) {
+                        $row['name'] = is_string($row['name'] ?? null) ? trim($row['name']) : ($row['name'] ?? null);
+                        $row['description'] = is_string($row['description'] ?? null) ? (trim($row['description']) ?: null) : null;
+                    }
+
+                    return $row;
+                }, $types)),
+            ]);
+        }
+
         if (is_string($this->input('slug'))) {
             $this->merge(['slug' => trim($this->input('slug')) ?: null]);
         }
@@ -56,6 +70,11 @@ class SavePartialExamRequest extends FormRequest
             'subjects' => ['required', 'array', 'min:1', 'max:20'],
             'subjects.*.subject_id' => ['required', 'integer', 'distinct'],
             'subjects.*.max_score' => ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:1000'],
+            // Tipos de prova (opcional): o responsável escolhe um, o da inscrição do aluno.
+            'types' => ['nullable', 'array', 'max:10'],
+            'types.*.id' => ['nullable', 'integer'],
+            'types.*.name' => ['required', 'string', 'max:60', 'distinct:ignore_case'],
+            'types.*.description' => ['nullable', 'string', 'max:160'],
         ];
     }
 
@@ -72,6 +91,11 @@ class SavePartialExamRequest extends FormRequest
             'subjects.*.max_score.min' => 'A nota máxima deve ser maior que zero.',
             'subjects.*.max_score.max' => 'A nota máxima vai até 1000.',
             'subjects.*.max_score.decimal' => 'Use no máximo duas casas decimais.',
+            'types.max' => 'Cadastre no máximo 10 tipos de prova.',
+            'types.*.name.required' => 'Informe o nome do tipo.',
+            'types.*.name.max' => 'O nome do tipo vai até 60 caracteres.',
+            'types.*.name.distinct' => 'Este tipo já foi adicionado.',
+            'types.*.description.max' => 'A descrição vai até 160 caracteres.',
         ];
     }
 

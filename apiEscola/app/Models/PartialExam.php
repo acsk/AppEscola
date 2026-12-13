@@ -39,6 +39,11 @@ class PartialExam extends Model
         return $this->hasMany(PartialExamSubject::class)->orderBy('position')->orderBy('id');
     }
 
+    public function types(): HasMany
+    {
+        return $this->hasMany(PartialExamType::class)->orderBy('position')->orderBy('id');
+    }
+
     public function results(): HasMany
     {
         return $this->hasMany(PartialExamResult::class);

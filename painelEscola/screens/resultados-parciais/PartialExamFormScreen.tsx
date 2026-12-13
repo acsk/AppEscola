@@ -41,6 +41,9 @@ import type { NavigateFn } from "../../types/navigation";
 
 type SubjectRow = { key: string; subject_id: string; max_score: string };
 
+/** Tipo de prova (ex.: Público). id existe só nos tipos já gravados; resultsCount trava a remoção. */
+type TypeRow = { key: string; id?: number; name: string; description: string; resultsCount: number };
+
 type FormState = {
   title: string;
   slug: string;
@@ -49,6 +52,7 @@ type FormState = {
   closes_at: string; // DD/MM/AAAA HH:MM
   notice: string;
   subjects: SubjectRow[];
+  types: TypeRow[];
 };
 
 const DEFAULT_NOTICE =
@@ -60,6 +64,14 @@ const newRow = (subjectId = "", maxScore = ""): SubjectRow => ({
   max_score: maxScore,
 });
 
+const newTypeRow = (name = "", description = "", id?: number, resultsCount = 0): TypeRow => ({
+  key: `${Date.now()}-${Math.random()}`,
+  id,
+  name,
+  description,
+  resultsCount,
+});
+
 const EMPTY_FORM: FormState = {
   title: "",
   slug: "",
@@ -68,6 +80,7 @@ const EMPTY_FORM: FormState = {
   closes_at: "",
   notice: DEFAULT_NOTICE,
   subjects: [newRow()],
+  types: [],
 };
 
 const STATUS_OPTIONS = (Object.keys(PARTIAL_EXAM_STATUS_LABELS) as PartialExamStatus[]).map((value) => ({
@@ -84,6 +97,7 @@ function toForm(exam: PartialExam): FormState {
     closes_at: exam.closes_at ? isoToDisplayDateTime(exam.closes_at) : "",
     notice: exam.notice ?? "",
     subjects: exam.subjects.map((s) => newRow(String(s.subject_id), formatScore(s.max_score))),
+    types: (exam.types ?? []).map((t) => newTypeRow(t.name, t.description ?? "", t.id, t.results_count)),
   };
 }
 
@@ -201,6 +215,17 @@ export default function PartialExamFormScreen({
 
   const rowError = (index: number, field: "subject_id" | "max_score") => errors[`subjects.${index}.${field}`];
 
+  const updateType = (key: string, patch: Partial<TypeRow>) => {
+    setForm((prev) => ({ ...prev, types: prev.types.map((r) => (r.key === key ? { ...r, ...patch } : r)) }));
+    setErrors((prev) => ({ ...prev, types: "" }));
+  };
+
+  const removeType = (key: string) => {
+    setForm((prev) => ({ ...prev, types: prev.types.filter((r) => r.key !== key) }));
+  };
+
+  const typeError = (index: number, field: "name" | "description") => errors[`types.${index}.${field}`];
+
   const handleSave = async () => {
     setSaving(true);
     setErrors({});
@@ -212,6 +237,11 @@ export default function PartialExamFormScreen({
       status: form.status,
       closes_at: form.closes_at ? displayDateTimeToISO(form.closes_at) || null : null,
       subjects: form.subjects.map((r) => ({ subject_id: Number(r.subject_id), max_score: r.max_score })),
+      types: form.types.map((t) => ({
+        ...(t.id ? { id: t.id } : {}),
+        name: t.name.trim(),
+        description: t.description.trim() || null,
+      })),
     };
     try {
       const response = exam ? await updatePartialExam(exam.id, payload) : await createPartialExam(payload);
@@ -248,14 +278,16 @@ export default function PartialExamFormScreen({
   };
 
   const copyLink = async () => {
-    if (!exam) return;
+    if (!exam || !publicLink) return;
     try {
-      await navigator.clipboard.writeText(partialExamPublicLink(exam));
+      await navigator.clipboard.writeText(publicLink);
       setToast({ visible: true, type: "success", message: "Link copiado." });
     } catch {
       setToast({ visible: true, type: "error", message: "Não foi possível copiar. Selecione o link e copie manualmente." });
     }
   };
+
+  const publicLink = exam ? partialExamPublicLink(exam) : "";
 
   const breadcrumb = [{ label: "Resultados parciais", onPress: () => navigate("resultados-parciais") }, { label: pageTitle }];
 
@@ -298,16 +330,20 @@ export default function PartialExamFormScreen({
         {exam && exam.status !== "draft" ? (
           <Panel title="Link para os responsáveis" description="Envie este link aos responsáveis. Cada um vê só a nota que enviou.">
             <View className="flex-row flex-wrap items-center" style={{ gap: 12 }}>
-              <Text selectable className="text-sm font-mono text-ink" style={{ flexShrink: 1 }}>
-                {partialExamPublicLink(exam)}
-              </Text>
-              <Button variant="secondary" size="sm" icon={Copy} label="Copiar link" onPress={copyLink} />
+              {publicLink ? (
+                <>
+                  <Text selectable className="text-sm font-mono text-ink" style={{ flexShrink: 1 }}>
+                    {publicLink}
+                  </Text>
+                  <Button variant="secondary" size="sm" icon={Copy} label="Copiar link" onPress={copyLink} />
+                </>
+              ) : (
+                <Text className="text-sm text-danger" style={{ flexShrink: 1 }}>
+                  O endereço do app do aluno não está configurado. Defina PARTIAL_RESULTS_PUBLIC_APP_URL (ou MOBILE_WEB_URL)
+                  na API para gerar o link completo.
+                </Text>
+              )}
             </View>
-            {!exam.public_url ? (
-              <Text className="text-xs text-ink-subtle" style={{ marginTop: 8 }}>
-                Coloque antes deste caminho o endereço do app do aluno (ex.: https://app.suaescola.com.br).
-              </Text>
-            ) : null}
           </Panel>
         ) : null}
 
@@ -439,6 +475,61 @@ export default function PartialExamFormScreen({
                 />
               </View>
             ) : null}
+          </View>
+        </Panel>
+
+        <Panel
+          title="Tipos de prova"
+          description="Opcional. Cadastre os tipos de inscrição (ex.: Público, Particular, Filho de militar). O responsável escolhe um só, e a posição na lista é contada entre alunos do mesmo tipo."
+        >
+          <View style={{ gap: 8 }}>
+            {form.types.length === 0 ? (
+              <Text className="text-sm text-ink-muted">Sem tipos: o responsável não precisa escolher.</Text>
+            ) : null}
+            {form.types.map((row, index) => (
+              <View key={row.key} className="flex-row flex-wrap" style={{ gap: 12, alignItems: "flex-start" }}>
+                <View style={{ flex: 1, minWidth: isMobile ? "100%" : 200 }}>
+                  <FormInput
+                    label={index === 0 ? "Tipo" : ""}
+                    required={index === 0}
+                    value={row.name}
+                    onChangeText={(v) => updateType(row.key, { name: v })}
+                    placeholder="Ex.: Público"
+                    maxLength={60}
+                    dense
+                    error={typeError(index, "name")}
+                  />
+                </View>
+                <View style={{ flex: 2, minWidth: isMobile ? "100%" : 260 }}>
+                  <FormInput
+                    label={index === 0 ? "Explicação para o responsável (opcional)" : ""}
+                    value={row.description}
+                    onChangeText={(v) => updateType(row.key, { description: v })}
+                    placeholder="Ex.: Estudou o ano todo em escola pública."
+                    maxLength={160}
+                    dense
+                    error={typeError(index, "description")}
+                  />
+                </View>
+                <View style={{ paddingTop: index === 0 ? 26 : 2 }}>
+                  <DeleteIconButton
+                    label={row.resultsCount > 0 ? `${row.name} já tem notas enviadas` : "Remover tipo"}
+                    onPress={() => removeType(row.key)}
+                    disabled={row.resultsCount > 0}
+                  />
+                </View>
+              </View>
+            ))}
+            {errors.types ? <Text className="text-xs text-danger">{errors.types}</Text> : null}
+            <View style={{ alignItems: "flex-start" }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={Plus}
+                label="Adicionar tipo"
+                onPress={() => setForm((prev) => ({ ...prev, types: [...prev.types, newTypeRow()] }))}
+              />
+            </View>
           </View>
         </Panel>
 

@@ -33,7 +33,7 @@ class PartialExamResultService
         $exam = PartialExam::query()
             ->where('tenant_id', $tenant->id)
             ->where('slug', $examSlug)
-            ->with('subjects')
+            ->with(['subjects', 'types'])
             ->first();
 
         if (! $exam || ! $exam->isPublic()) {
@@ -58,16 +58,23 @@ class PartialExamResultService
                 'name' => $s->name,
                 'max_score' => (float) $s->max_score,
             ])->values(),
+            // Vazio: a prova não pede tipo. Com itens: o responsável escolhe um.
+            'types' => $exam->types->map(fn ($t) => [
+                'id' => $t->id,
+                'name' => $t->name,
+                'description' => $t->description,
+            ])->values(),
         ];
     }
 
     /** O envio do próprio responsável: nome e notas, sem posição nem dados de outros. */
     public function ownResultPayload(PartialExamResult $result): array
     {
-        $result->loadMissing('scores');
+        $result->loadMissing(['scores', 'type']);
 
         return [
             'student_name' => $result->student_name,
+            'type' => $result->type ? ['id' => $result->type->id, 'name' => $result->type->name] : null,
             'total_score' => (float) $result->total_score,
             'scores' => $result->scores->mapWithKeys(fn ($s) => [(string) $s->partial_exam_subject_id => (float) $s->score]),
             'updated_at' => $result->updated_at?->toISOString(),
@@ -82,6 +89,7 @@ class PartialExamResultService
      */
     public function submit(PartialExam $exam, array $data, ?string $ip): array
     {
+        $typeId = $this->validType($exam, $data['type_id'] ?? null);
         $scores = $this->validScores($exam, $data['scores']);
         $studentName = $this->cleanName($data['student_name']);
         $nameKey = GridSearch::fold($studentName);
@@ -90,6 +98,7 @@ class PartialExamResultService
         $fields = [
             'student_name' => $studentName,
             'guardian_name' => $this->cleanName($data['guardian_name']),
+            'partial_exam_type_id' => $typeId,
             'total_score' => round(array_sum($scores), 2),
             'consented_at' => now(),
             'ip_address' => $ip,
@@ -188,6 +197,24 @@ class PartialExamResultService
         }
 
         return $scores;
+    }
+
+    /** Tipo de prova da inscrição: obrigatório e da própria prova quando ela tem tipos; senão, nulo. */
+    private function validType(PartialExam $exam, mixed $typeId): ?int
+    {
+        if ($exam->types->isEmpty()) {
+            return null;
+        }
+
+        $id = (int) $typeId;
+        if ($id === 0) {
+            throw ValidationException::withMessages(['type_id' => 'Escolha o tipo de prova da inscrição do aluno.']);
+        }
+        if (! $exam->types->contains('id', $id)) {
+            throw ValidationException::withMessages(['type_id' => 'Tipo de prova inválido para esta prova.']);
+        }
+
+        return $id;
     }
 
     /** @param  array<int, float>  $scores */

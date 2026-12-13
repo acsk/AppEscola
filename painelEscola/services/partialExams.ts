@@ -11,6 +11,14 @@ export type PartialExamSubject = {
   max_score: number;
 };
 
+export type PartialExamType = {
+  id: number;
+  name: string;
+  description: string | null;
+  /** Envios com este tipo: tipo em uso não pode ser removido. */
+  results_count: number;
+};
+
 export type PartialExam = {
   id: number;
   title: string;
@@ -25,6 +33,7 @@ export type PartialExam = {
   public_path: string;
   public_url: string | null;
   subjects: PartialExamSubject[];
+  types: PartialExamType[];
 };
 
 export type PartialExamPayload = {
@@ -35,6 +44,7 @@ export type PartialExamPayload = {
   status: PartialExamStatus;
   closes_at?: string | null;
   subjects: { subject_id: number; max_score: string }[];
+  types: { id?: number; name: string; description?: string | null }[];
 };
 
 export type PartialExamResult = {
@@ -42,6 +52,8 @@ export type PartialExamResult = {
   position: number | null;
   student_name: string;
   guardian_name: string;
+  type_id: number | null;
+  type_name: string | null;
   total_score: number;
   /** partial_exam_subject_id => nota */
   scores: Record<string, number>;
@@ -83,7 +95,7 @@ export async function deletePartialExam(id: number) {
   return api.delete(`/partial-exams/${id}`);
 }
 
-export async function listPartialExamResults(id: number, params: { search?: string; page?: number; per_page?: number }) {
+export async function listPartialExamResults(id: number, params: { search?: string; type_id?: number; page?: number; per_page?: number }) {
   return api.get(`/partial-exams/${id}/results`, { params });
 }
 
@@ -91,9 +103,24 @@ export async function deletePartialExamResult(examId: number, resultId: number) 
   return api.delete(`/partial-exams/${examId}/results/${resultId}`);
 }
 
-/** Link que a escola envia aos responsáveis. Sem a URL do app configurada na API, só o caminho. */
+/**
+ * Endereço do app web do aluno, para quando a API não tem PARTIAL_RESULTS_PUBLIC_APP_URL/MOBILE_WEB_URL.
+ * Em produção defina EXPO_PUBLIC_STUDENT_APP_URL no build do painel; em desenvolvimento, o Expo web na 8082.
+ */
+function studentAppBaseUrl(): string {
+  const configured = (process.env.EXPO_PUBLIC_STUDENT_APP_URL ?? "").trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  if (typeof window !== "undefined" && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) {
+    return "http://localhost:8082";
+  }
+  return "";
+}
+
+/** Link completo que a escola envia aos responsáveis. Vazio se nenhum endereço do app estiver configurado. */
 export function partialExamPublicLink(exam: Pick<PartialExam, "public_url" | "public_path">): string {
-  return exam.public_url ?? exam.public_path;
+  if (exam.public_url) return exam.public_url;
+  const base = studentAppBaseUrl();
+  return base ? `${base}${exam.public_path}` : "";
 }
 
 export function formatScore(value: number | null | undefined): string {

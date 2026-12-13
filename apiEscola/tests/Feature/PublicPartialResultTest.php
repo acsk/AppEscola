@@ -258,4 +258,80 @@ class PublicPartialResultTest extends TestCase
 
         $this->getJson('/api/partial-exams')->assertForbidden();
     }
+
+    /** Prova com tipos: Público e Particular. */
+    private function createTypedExam(): PartialExam
+    {
+        $exam = $this->createExam(['types' => [
+            ['name' => 'Público', 'description' => 'Escola pública.'],
+            ['name' => 'Particular'],
+        ]]);
+
+        return $exam->load('types');
+    }
+
+    public function test_exam_types_are_listed_and_one_is_required_on_submit(): void
+    {
+        $exam = $this->createTypedExam();
+        [$publico, $particular] = $exam->types;
+
+        $this->getJson($this->url($exam))
+            ->assertOk()
+            ->assertJsonCount(2, 'body.types')
+            ->assertJsonPath('body.types.0.name', 'Público')
+            ->assertJsonPath('body.types.0.description', 'Escola pública.');
+
+        $this->postJson($this->url($exam), $this->payload($exam))
+            ->assertStatus(422)->assertJsonValidationErrors('type_id');
+
+        $other = $this->createExam(['title' => 'Outra prova', 'types' => [['name' => 'Militar']]])->load('types');
+        $this->postJson($this->url($exam), $this->payload($exam, [8.5, 18], ['type_id' => $other->types[0]->id]))
+            ->assertStatus(422)->assertJsonValidationErrors('type_id');
+
+        $this->postJson($this->url($exam), $this->payload($exam, [8.5, 18], ['type_id' => $particular->id]))
+            ->assertCreated()
+            ->assertJsonPath('body.result.type.name', 'Particular');
+        $this->assertSame($particular->id, PartialExamResult::value('partial_exam_type_id'));
+        $this->assertNotNull($publico->id);
+    }
+
+    public function test_ranking_is_per_type_and_type_in_use_cannot_be_removed(): void
+    {
+        $exam = $this->createTypedExam();
+        [$publico, $particular] = $exam->types;
+        $this->postJson($this->url($exam), $this->payload($exam, [5, 10], ['type_id' => $publico->id]))->assertCreated();
+        $this->postJson($this->url($exam), $this->payload($exam, [10, 20], ['student_name' => 'Ana Souza', 'type_id' => $particular->id]))->assertCreated();
+
+        Sanctum::actingAs($this->admin);
+        $res = $this->getJson("/api/partial-exams/{$exam->id}/results")->assertOk();
+        // Cada um é o 1º do seu tipo.
+        $this->assertSame([1, 1], collect($res->json('body.data'))->pluck('position')->all());
+
+        $this->getJson("/api/partial-exams/{$exam->id}/results?type_id={$particular->id}")
+            ->assertJsonCount(1, 'body.data')
+            ->assertJsonPath('body.data.0.type_name', 'Particular');
+
+        $base = [
+            'title' => 'CPM 2026', 'status' => 'open',
+            'subjects' => [
+                ['subject_id' => $this->portugues->id, 'max_score' => 10],
+                ['subject_id' => $this->matematica->id, 'max_score' => 20],
+            ],
+        ];
+        $this->putJson("/api/partial-exams/{$exam->id}", $base + ['types' => [['id' => $publico->id, 'name' => 'Pública']]])
+            ->assertStatus(422)->assertJsonValidationErrors('types');
+
+        // Renomear e acrescentar mantém os envios.
+        $this->putJson("/api/partial-exams/{$exam->id}", $base + ['types' => [
+            ['id' => $publico->id, 'name' => 'Escola pública'],
+            ['id' => $particular->id, 'name' => 'Particular'],
+            ['name' => 'Filho de militar'],
+        ]])->assertOk()
+            ->assertJsonCount(3, 'body.types')
+            ->assertJsonPath('body.types.0.name', 'Escola pública')
+            ->assertJsonPath('body.types.0.results_count', 1);
+
+        // Sem a chave "types", os tipos continuam.
+        $this->putJson("/api/partial-exams/{$exam->id}", $base)->assertOk()->assertJsonCount(3, 'body.types');
+    }
 }

@@ -31,21 +31,24 @@ import {
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'PartialResult'>;
 
-/** form: envio em 3 etapas · lookup: consultar o próprio envio · done: enviado · own: envio consultado */
+/** form: envio em etapas · lookup: consultar o próprio envio · done: enviado · own: envio consultado */
 type Mode = 'form' | 'lookup' | 'done' | 'own';
-type Step = 1 | 2 | 3;
+/** "tipo" só aparece quando a prova tem tipos de prova cadastrados. */
+type Step = 'aluno' | 'tipo' | 'notas' | 'confirmar';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
 type FormState = {
   studentName: string;
   guardianName: string;
+  typeId: string; // '' = não escolhido
   scores: Record<string, string>;
   consent: boolean;
   editCode: string; // preenchido só ao corrigir
 };
 
-const EMPTY_FORM: FormState = { studentName: '', guardianName: '', scores: {}, consent: false, editCode: '' };
-const STEP_LABELS = ['Aluno', 'Notas', 'Confirmar'];
+const EMPTY_FORM: FormState = { studentName: '', guardianName: '', typeId: '', scores: {}, consent: false, editCode: '' };
+const STEP_LABELS: Record<Step, string> = { aluno: 'Aluno', tipo: 'Tipo', notas: 'Notas', confirmar: 'Confirmar' };
+const TYPE_ICONS: IconName[] = ['business-outline', 'school-outline', 'shield-outline', 'people-outline', 'ribbon-outline'];
 const SUBJECT_DOTS = ['#E5484D', '#6E56CF', '#0E9384', '#D97706', '#2F6FEB', '#C2298A'];
 const DESKTOP = 1024;
 
@@ -118,7 +121,7 @@ export function PartialResultScreen({ route }: Props) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('form');
-  const [step, setStep] = useState<Step>(1);
+  const [step, setStep] = useState<Step>('aluno');
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [lookup, setLookup] = useState({ studentName: '', editCode: '' });
@@ -168,7 +171,7 @@ export function PartialResultScreen({ route }: Props) {
       }
       if (next === 'form') {
         setForm(EMPTY_FORM);
-        setStep(1);
+        setStep('aluno');
       }
       setMode(next);
     },
@@ -188,11 +191,12 @@ export function PartialResultScreen({ route }: Props) {
   /** Checagem rápida de cada etapa; as regras completas continuam na API. */
   const validateStep = (current: Step): Record<string, string> => {
     const errors: Record<string, string> = {};
-    if (current === 1) {
+    if (current === 'aluno') {
       if (!form.studentName.trim()) errors.student_name = 'Informe o nome completo do aluno.';
       if (!form.guardianName.trim()) errors.guardian_name = 'Informe o seu nome.';
     }
-    if (current === 2 && exam) {
+    if (current === 'tipo' && !form.typeId) errors.type_id = 'Escolha o tipo de prova da inscrição.';
+    if (current === 'notas' && exam) {
       exam.subjects.forEach((s) => {
         const value = parseScore(form.scores[String(s.id)]);
         if (value === null) errors[`scores.${s.id}`] = `Informe a nota de ${s.name}.`;
@@ -202,17 +206,20 @@ export function PartialResultScreen({ route }: Props) {
     return errors;
   };
 
+  const stepKeys: Step[] = exam && exam.types.length > 0 ? ['aluno', 'tipo', 'notas', 'confirmar'] : ['aluno', 'notas', 'confirmar'];
+  const stepIndex = Math.max(0, stepKeys.indexOf(step));
+
   const next = () => {
     const errors = validateStep(step);
     setFieldErrors(errors);
     setFormError(null);
-    if (Object.keys(errors).length === 0 && step < 3) setStep((step + 1) as Step);
+    if (Object.keys(errors).length === 0 && stepIndex < stepKeys.length - 1) setStep(stepKeys[stepIndex + 1]);
   };
 
   const back = () => {
     setFieldErrors({});
     setFormError(null);
-    if (step > 1) setStep((step - 1) as Step);
+    if (stepIndex > 0) setStep(stepKeys[stepIndex - 1]);
   };
 
   const handleSubmit = async () => {
@@ -224,6 +231,7 @@ export function PartialResultScreen({ route }: Props) {
       const outcome = await submitPartialResult(tenantSlug, examSlug, {
         student_name: form.studentName.trim(),
         guardian_name: form.guardianName.trim(),
+        type_id: form.typeId ? Number(form.typeId) : undefined,
         scores: form.scores,
         consent: form.consent,
         edit_code: form.editCode || undefined,
@@ -231,14 +239,15 @@ export function PartialResultScreen({ route }: Props) {
       if (outcome.editCode) await saveEditCode(tenantSlug, examSlug, outcome.result.student_name, outcome.editCode);
       setDone(outcome);
       setForm(EMPTY_FORM);
-      setStep(1);
+      setStep('aluno');
       setCopied(false);
       setMode('done');
     } catch (error: unknown) {
       const errors = handleError(error, 'Não foi possível enviar a nota. Tente de novo.');
       // Volta para a etapa do campo com erro.
-      if (errors.student_name || errors.guardian_name) setStep(1);
-      else if (Object.keys(errors).some((k) => k.startsWith('scores'))) setStep(2);
+      if (errors.student_name || errors.guardian_name) setStep('aluno');
+      else if (errors.type_id && stepKeys.includes('tipo')) setStep('tipo');
+      else if (Object.keys(errors).some((k) => k.startsWith('scores'))) setStep('notas');
     } finally {
       setBusy(false);
     }
@@ -264,13 +273,14 @@ export function PartialResultScreen({ route }: Props) {
     setForm({
       studentName: own.result.student_name,
       guardianName: '',
+      typeId: own.result.type ? String(own.result.type.id) : '',
       scores: Object.fromEntries(Object.entries(own.result.scores).map(([id, v]) => [id, formatScore(v)])),
       consent: false,
       editCode: own.editCode,
     });
     setFieldErrors({});
     setFormError(null);
-    setStep(1);
+    setStep('aluno');
     setMode('form');
   };
 
@@ -319,8 +329,8 @@ export function PartialResultScreen({ route }: Props) {
     const isCorrection = !!form.editCode;
     body = (
       <>
-        <Steps step={step} />
-        {step === 1 ? (
+        <Steps steps={stepKeys} current={step} />
+        {step === 'aluno' ? (
           <>
             <Heading
               title={isCorrection ? 'Corrigir nota' : 'Quem fez a prova?'}
@@ -358,7 +368,36 @@ export function PartialResultScreen({ route }: Props) {
           </>
         ) : null}
 
-        {step === 2 ? (
+        {step === 'tipo' ? (
+          <>
+            <Heading
+              title={student ? `Qual o tipo de prova de ${student}?` : 'Qual o tipo de prova do aluno?'}
+              lead="Marque o mesmo da inscrição. Só uma opção vale."
+            />
+            <View style={{ gap: 10 }} accessibilityRole="radiogroup" accessibilityLabel="Tipo de prova">
+              {exam.types.map((t, i) => (
+                <TypeCard
+                  key={t.id}
+                  name={t.name}
+                  description={t.description}
+                  icon={TYPE_ICONS[i % TYPE_ICONS.length]}
+                  selected={form.typeId === String(t.id)}
+                  onPress={() => {
+                    setForm((p) => ({ ...p, typeId: String(t.id) }));
+                    setFieldErrors((e) => ({ ...e, type_id: '' }));
+                  }}
+                />
+              ))}
+            </View>
+            {fieldErrors.type_id ? <Text style={styles.errorText}>{fieldErrors.type_id}</Text> : null}
+            <View style={styles.priv}>
+              <Ionicons name="information-circle-outline" size={16} color={c.ink} style={{ marginTop: 1 }} />
+              <Text style={styles.privText}>Na dúvida, confira o comprovante de inscrição.</Text>
+            </View>
+          </>
+        ) : null}
+
+        {step === 'notas' ? (
           <>
             <Heading title={student ? `Quais foram as notas de ${student}?` : 'Quais foram as notas do aluno?'} lead="Confira no boletim ou na folha de respostas." />
             <View style={[styles.scoreGrid, isDesktop && exam.subjects.length > 1 ? styles.scoreGridTwo : null]}>
@@ -383,18 +422,25 @@ export function PartialResultScreen({ route }: Props) {
           </>
         ) : null}
 
-        {step === 3 ? (
+        {step === 'confirmar' ? (
           <>
             <Heading title="Confira antes de enviar" />
             <View style={styles.summary}>
-              <SummaryRow label="Aluno" value={form.studentName.trim()} onEdit={isCorrection ? undefined : () => setStep(1)} />
-              <SummaryRow label="Responsável" value={form.guardianName.trim()} onEdit={() => setStep(1)} />
+              <SummaryRow label="Aluno" value={form.studentName.trim()} onEdit={isCorrection ? undefined : () => setStep('aluno')} />
+              <SummaryRow label="Responsável" value={form.guardianName.trim()} onEdit={() => setStep('aluno')} />
+              {exam.types.length > 0 ? (
+                <SummaryRow
+                  label="Tipo de prova"
+                  value={exam.types.find((t) => String(t.id) === form.typeId)?.name ?? '—'}
+                  onEdit={() => setStep('tipo')}
+                />
+              ) : null}
               {exam.subjects.map((s) => (
                 <SummaryRow
                   key={s.id}
                   label={s.name}
                   value={`${formatScore(parseScore(form.scores[String(s.id)]))} de ${formatScore(s.max_score)}`}
-                  onEdit={() => setStep(2)}
+                  onEdit={() => setStep('notas')}
                 />
               ))}
             </View>
@@ -421,13 +467,13 @@ export function PartialResultScreen({ route }: Props) {
     );
 
     footer =
-      step === 1 ? (
+      step === 'aluno' ? (
         <PrimaryButton label="Continuar" icon="arrow-forward" iconRight onPress={next} />
       ) : (
         <View style={styles.footerRow}>
           <SecondaryButton label="Voltar" icon="chevron-back" onPress={back} />
           <View style={{ flex: 1 }}>
-            {step === 2 ? (
+            {step !== 'confirmar' ? (
               <PrimaryButton label="Continuar" icon="arrow-forward" iconRight onPress={next} />
             ) : (
               <PrimaryButton label={isCorrection ? 'Salvar correção' : 'Enviar nota'} icon="checkmark" onPress={handleSubmit} busy={busy} />
@@ -533,7 +579,7 @@ export function PartialResultScreen({ route }: Props) {
           </Text>
           {exam.notice ? <Text style={styles.deskNotice}>{exam.notice}</Text> : null}
           <View style={styles.deskList}>
-            <DeskItem icon="time-outline" title="Leva 1 minuto" text="3 etapas: aluno, notas e confirmar." />
+            <DeskItem icon="time-outline" title="Leva 1 minuto" text={exam.types.length > 0 ? '4 etapas: aluno, tipo de prova, notas e confirmar.' : '3 etapas: aluno, notas e confirmar.'} />
             <DeskItem icon="lock-closed-outline" title="Só a escola vê" text="Nenhuma nota aparece para outras famílias." />
             <DeskItem icon="key-outline" title="Dá para corrigir" text="Com o código que você recebe no final." />
           </View>
@@ -566,7 +612,7 @@ export function PartialResultScreen({ route }: Props) {
           </View>
         </View>
         <View style={styles.body}>
-          {exam.notice && mode === 'form' && step === 1 ? <Text style={styles.notice}>{exam.notice}</Text> : null}
+          {exam.notice && mode === 'form' && step === 'aluno' ? <Text style={styles.notice}>{exam.notice}</Text> : null}
           {body}
         </View>
       </ScrollView>
@@ -581,15 +627,18 @@ export function PartialResultScreen({ route }: Props) {
 
 // ---------- Componentes ----------
 
-function Steps({ step }: { step: Step }) {
+function Steps({ steps, current }: { steps: Step[]; current: Step }) {
+  const currentIndex = Math.max(0, steps.indexOf(current));
   return (
     <View style={{ gap: 8 }}>
-      <Text style={styles.stepsCount}>Etapa {step} de 3</Text>
+      <Text style={styles.stepsCount}>
+        Etapa {currentIndex + 1} de {steps.length}
+      </Text>
       <View style={styles.stepsRow}>
-        {STEP_LABELS.map((label, i) => {
-          const n = i + 1;
-          const isDone = n < step;
-          const isNow = n === step;
+        {steps.map((key, i) => {
+          const label = STEP_LABELS[key];
+          const isDone = i < currentIndex;
+          const isNow = i === currentIndex;
           return (
             <View key={label} style={styles.stepItem}>
               <View style={[styles.stepBar, isDone || isNow ? styles.stepBarOn : null]} />
@@ -704,11 +753,47 @@ function OwnScores({ exam, result, maxTotal }: { exam: PartialExamInfo; result: 
   return (
     <View style={styles.summary}>
       <SummaryRow label="Aluno" value={result.student_name} />
+      {result.type ? <SummaryRow label="Tipo de prova" value={result.type.name} /> : null}
       {exam.subjects.map((s) => (
         <SummaryRow key={s.id} label={s.name} value={`${formatScore(result.scores[String(s.id)])} de ${formatScore(s.max_score)}`} />
       ))}
       <SummaryRow label="Total" value={`${formatScore(result.total_score)} de ${formatScore(maxTotal)}`} last />
     </View>
+  );
+}
+
+/** Cartão de opção única (mockup "Tipo"): ícone, nome, explicação e marcador. */
+function TypeCard({
+  name,
+  description,
+  icon,
+  selected,
+  onPress,
+}: {
+  name: string;
+  description: string | null;
+  icon: IconName;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={[styles.typeCard, selected ? styles.typeCardOn : null]}
+      onPress={onPress}
+      accessibilityRole="radio"
+      aria-checked={selected}
+      accessibilityLabel={name}
+      activeOpacity={0.85}
+    >
+      <View style={[styles.typeIcon, selected ? styles.typeIconOn : null]}>
+        <Ionicons name={icon} size={22} color={selected ? '#FFFFFF' : c.ink} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text style={styles.typeName}>{name}</Text>
+        {description ? <Text style={styles.typeDesc}>{description}</Text> : null}
+      </View>
+      <View style={[styles.typeDot, selected ? styles.typeDotOn : null]} />
+    </TouchableOpacity>
   );
 }
 
@@ -816,6 +901,25 @@ const styles = StyleSheet.create({
   h: { fontSize: 22, lineHeight: 28, fontWeight: '800', color: c.ink },
   lead: { fontSize: 15, lineHeight: 22, color: c.muted, marginTop: 6 },
 
+  typeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 72,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: c.line,
+    backgroundColor: c.surface,
+  },
+  typeCardOn: { borderColor: c.ink, borderWidth: 2, paddingVertical: 13.5, paddingHorizontal: 15.5 },
+  typeIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: c.sunken },
+  typeIconOn: { backgroundColor: c.inverse },
+  typeName: { fontSize: 17, lineHeight: 22, fontWeight: '800', color: c.ink },
+  typeDesc: { fontSize: 14, lineHeight: 20, color: c.muted },
+  typeDot: { width: 22, height: 22, borderRadius: 999, borderWidth: 2, borderColor: c.lineStrong },
+  typeDotOn: { borderWidth: 7, borderColor: c.inverse },
   stepsCount: { fontSize: 12, fontWeight: '700', letterSpacing: 0.7, textTransform: 'uppercase', color: c.subtle },
   stepsRow: { flexDirection: 'row', gap: 6 },
   stepItem: { flex: 1, gap: 6, minWidth: 0 },

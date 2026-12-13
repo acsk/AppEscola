@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import Panel from "../ui/Panel";
 import FormInput from "../ui/FormInput";
+import FormSelect from "../ui/FormSelect";
 import Pagination from "../ui/Pagination";
 import DataTableRow from "../ui/DataTableRow";
 import DeleteIconButton from "../ui/DeleteIconButton";
@@ -47,6 +48,8 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [typeId, setTypeId] = useState("");
+  const types = exam.types ?? [];
   const [toDelete, setToDelete] = useState<PartialExamResult | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -59,7 +62,11 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
     setLoading(true);
     setError("");
     try {
-      const response = await listPartialExamResults(exam.id, { search: debouncedSearch || undefined, page });
+      const response = await listPartialExamResults(exam.id, {
+        search: debouncedSearch || undefined,
+        type_id: typeId ? Number(typeId) : undefined,
+        page,
+      });
       const body = getApiResponseBody<{ data: PartialExamResult[]; meta: PageMeta }>(response.data);
       setRows(body?.data ?? []);
       setMeta(body?.meta ?? EMPTY_META);
@@ -70,7 +77,7 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
     } finally {
       setLoading(false);
     }
-  }, [exam.id, debouncedSearch, page]);
+  }, [exam.id, debouncedSearch, typeId, page]);
 
   useEffect(() => {
     load();
@@ -106,17 +113,35 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
       description={`${exam.results_count} ${exam.results_count === 1 ? "envio" : "envios"}. Visível só para a equipe da escola; os responsáveis não veem esta lista.`}
     >
       <View style={{ gap: 12 }}>
-        <View style={{ maxWidth: isMobile ? undefined : 420 }}>
-          <FormInput
-            label="Buscar"
-            value={search}
-            onChangeText={(v) => {
-              setSearch(v);
-              setPage(1);
-            }}
-            placeholder="Nome do aluno ou do responsável"
-          />
+        <View className="flex-row flex-wrap" style={{ gap: 12 }}>
+          <View style={{ flex: 2, minWidth: isMobile ? "100%" : 260, maxWidth: isMobile ? undefined : 420 }}>
+            <FormInput
+              label="Buscar"
+              value={search}
+              onChangeText={(v) => {
+                setSearch(v);
+                setPage(1);
+              }}
+              placeholder="Nome do aluno ou do responsável"
+            />
+          </View>
+          {types.length > 0 ? (
+            <View style={{ flex: 1, minWidth: isMobile ? "100%" : 200, maxWidth: isMobile ? undefined : 280 }}>
+              <FormSelect
+                label="Tipo de prova"
+                value={typeId}
+                options={[{ value: "", label: "Todos os tipos" }, ...types.map((t) => ({ value: String(t.id), label: t.name }))]}
+                onChange={(v) => {
+                  setTypeId(v);
+                  setPage(1);
+                }}
+              />
+            </View>
+          ) : null}
         </View>
+        {types.length > 0 ? (
+          <Text className="text-xs text-ink-subtle">A posição é contada entre alunos do mesmo tipo de prova.</Text>
+        ) : null}
 
         {loading ? (
           <ActivityIndicator style={{ marginVertical: 24 }} color="var(--ds-brand)" />
@@ -150,7 +175,9 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
                     <Text className={TABLE_CELL_MONO} style={col.pos}>{row.position ?? "—"}º</Text>
                     <View style={col.name}>
                       <Text className={TABLE_CELL_SEMIBOLD} numberOfLines={1}>{row.student_name}</Text>
-                      <Text className={TABLE_CELL_SUBLINE} numberOfLines={1}>Resp.: {row.guardian_name}</Text>
+                      <Text className={TABLE_CELL_SUBLINE} numberOfLines={1}>
+                        {types.length > 0 ? `${row.type_name ?? "Sem tipo"} · ` : ""}Resp.: {row.guardian_name}
+                      </Text>
                     </View>
                     {exam.subjects.map((s) => (
                       <View key={s.id} style={col.score}>

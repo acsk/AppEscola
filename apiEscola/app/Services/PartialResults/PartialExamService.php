@@ -21,7 +21,7 @@ class PartialExamService
     {
         $query = PartialExam::query()
             ->where('tenant_id', $tenantId)
-            ->with('subjects')
+            ->with(['subjects', 'types'])
             ->withCount('results');
 
         if ($status) {
@@ -62,7 +62,20 @@ class PartialExamService
             ]);
         }
 
-        return DB::transaction(function () use ($tenantId, $data, $exam, $subjects, $names) {
+        $types = collect($data['types'] ?? [])
+            ->map(fn (array $row) => [
+                'id' => isset($row['id']) ? (int) $row['id'] : null,
+                'name' => trim((string) $row['name']),
+                'description' => $row['description'] ?? null,
+            ])
+            ->values();
+        // Sem a chave "types" (cliente antigo), os tipos da prova ficam como estão.
+        $syncTypes = array_key_exists('types', $data);
+        if ($syncTypes) {
+            $this->assertTypesCanChange($exam, $types->all());
+        }
+
+        return DB::transaction(function () use ($tenantId, $data, $exam, $subjects, $names, $types, $syncTypes) {
             $exam ??= new PartialExam(['tenant_id' => $tenantId]);
             $exam->fill([
                 'title' => trim($data['title']),
@@ -93,7 +106,11 @@ class PartialExamService
                 }
             }
 
-            return $exam->fresh(['subjects'])->loadCount('results');
+            if ($syncTypes) {
+                $this->syncTypes($exam, $types->all());
+            }
+
+            return $exam->fresh(['subjects', 'types'])->loadCount('results');
         });
     }
 
@@ -101,23 +118,30 @@ class PartialExamService
      * Notas recebidas, com posição pela soma. A posição vale para a prova inteira
      * (não só para a página ou a busca), e somas iguais dividem a posição.
      */
-    public function results(PartialExam $exam, ?string $search, int $perPage): LengthAwarePaginator
+    public function results(PartialExam $exam, ?string $search, ?int $typeId, int $perPage): LengthAwarePaginator
     {
         $table = (new PartialExamResult)->getTable();
 
+        // Posição contada só entre alunos do mesmo tipo de prova (ou entre os sem tipo).
         $query = PartialExamResult::query()
             ->where('partial_exam_id', $exam->id)
-            ->with('scores')
+            ->with(['scores', 'type'])
             ->select("{$table}.*")
             ->selectRaw(
                 "(select count(*) from {$table} as better
                     where better.partial_exam_id = {$table}.partial_exam_id
+                      and (better.partial_exam_type_id = {$table}.partial_exam_type_id
+                           or (better.partial_exam_type_id is null and {$table}.partial_exam_type_id is null))
                       and better.total_score > {$table}.total_score) + 1 as position"
             );
 
+        if ($typeId) {
+            $query->where('partial_exam_type_id', $typeId);
+        }
+
         GridSearch::apply($query, $search, ['student_name', 'guardian_name']);
 
-        return $query->orderByDesc('total_score')->orderBy('student_name')->paginate($perPage);
+        return $query->orderBy('partial_exam_type_id')->orderByDesc('total_score')->orderBy('student_name')->paginate($perPage);
     }
 
     /** @return array<string, mixed> */
@@ -145,6 +169,7 @@ class PartialExamService
                 'name' => $s->name,
                 'max_score' => (float) $s->max_score,
             ])->values(),
+            'types' => $this->typesPayload($exam),
             'created_at' => $exam->created_at?->toISOString(),
             'updated_at' => $exam->updated_at?->toISOString(),
         ];
@@ -158,12 +183,76 @@ class PartialExamService
             'position' => isset($result->position) ? (int) $result->position : null,
             'student_name' => $result->student_name,
             'guardian_name' => $result->guardian_name,
+            'type_id' => $result->partial_exam_type_id,
+            'type_name' => $result->type?->name,
             'total_score' => (float) $result->total_score,
             // Mapa disciplina da prova => nota.
             'scores' => $result->scores->mapWithKeys(fn ($s) => [(string) $s->partial_exam_subject_id => (float) $s->score]),
             'created_at' => $result->created_at?->toISOString(),
             'updated_at' => $result->updated_at?->toISOString(),
         ];
+    }
+
+    /** @return list<array{id: int, name: string, description: string|null, results_count: int}> */
+    private function typesPayload(PartialExam $exam): array
+    {
+        $counts = PartialExamResult::query()
+            ->where('partial_exam_id', $exam->id)
+            ->whereNotNull('partial_exam_type_id')
+            ->selectRaw('partial_exam_type_id, count(*) as total')
+            ->groupBy('partial_exam_type_id')
+            ->pluck('total', 'partial_exam_type_id');
+
+        return $exam->types->map(fn ($t) => [
+            'id' => $t->id,
+            'name' => $t->name,
+            'description' => $t->description,
+            'results_count' => (int) ($counts[$t->id] ?? 0),
+        ])->values()->all();
+    }
+
+    /**
+     * Tipo com envios não pode sair da prova: a nota ficaria sem o tipo escolhido pelo responsável.
+     *
+     * @param  list<array{id: int|null, name: string, description: string|null}>  $types
+     */
+    private function assertTypesCanChange(?PartialExam $exam, array $types): void
+    {
+        if (! $exam?->exists) {
+            return;
+        }
+
+        $current = $exam->types()->get()->keyBy('id');
+        $unknown = collect($types)->pluck('id')->filter()->reject(fn ($id) => $current->has($id));
+        if ($unknown->isNotEmpty()) {
+            throw ValidationException::withMessages(['types' => 'Há tipos que não pertencem a esta prova. Recarregue a página.']);
+        }
+
+        $keep = collect($types)->pluck('id')->filter()->all();
+        $removedInUse = $current->except($keep)
+            ->filter(fn ($type) => $type->results()->exists())
+            ->pluck('name');
+        if ($removedInUse->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'types' => 'Há notas enviadas com o tipo '.$removedInUse->implode(', ').': ele não pode ser removido.',
+            ]);
+        }
+    }
+
+    /** @param  list<array{id: int|null, name: string, description: string|null}>  $types */
+    private function syncTypes(PartialExam $exam, array $types): void
+    {
+        $keep = collect($types)->pluck('id')->filter()->all();
+        $exam->types()->whereNotIn('id', $keep)->delete();
+
+        foreach ($types as $position => $row) {
+            $fields = ['name' => $row['name'], 'description' => $row['description'], 'position' => $position];
+            if ($row['id']) {
+                $exam->types()->whereKey($row['id'])->update($fields);
+            } else {
+                $exam->types()->create($fields);
+            }
+        }
     }
 
     /** @param  list<array{subject_id: int, max_score: float}>  $subjects */
