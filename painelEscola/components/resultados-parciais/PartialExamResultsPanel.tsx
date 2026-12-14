@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { FileDown } from "lucide-react-native";
 import Panel from "../ui/Panel";
+import Button from "../ui/Button";
 import FormInput from "../ui/FormInput";
 import FormSelect from "../ui/FormSelect";
 import Pagination from "../ui/Pagination";
@@ -26,6 +28,7 @@ import {
   type PartialExam,
   type PartialExamResult,
 } from "../../services/partialExams";
+import { exportPartialExamResultsPdf } from "../../utils/partialExamResultsPdf";
 
 type Toast = { visible: boolean; type: "success" | "error"; message: string };
 
@@ -52,6 +55,7 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
   const types = exam.types ?? [];
   const [toDelete, setToDelete] = useState<PartialExamResult | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -99,6 +103,18 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
     }
   };
 
+  const handleExportPdf = async () => {
+    setExporting(true);
+    try {
+      const count = await exportPartialExamResultsPdf(exam, typeId ? Number(typeId) : undefined);
+      setToast({ visible: true, type: "success", message: `PDF gerado com ${count} ${count === 1 ? "envio" : "envios"}.` });
+    } catch (e) {
+      showApiErrorToast(setToast, e, "Não foi possível gerar o PDF.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const col = {
     pos: { width: 56 },
     name: { flex: 2.4, minWidth: 220 },
@@ -111,6 +127,17 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
     <Panel
       title="Notas recebidas"
       description={`${exam.results_count} ${exam.results_count === 1 ? "envio" : "envios"}. Visível só para a equipe da escola; os responsáveis não veem esta lista.`}
+      actions={
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={FileDown}
+          label={typeId ? "Exportar PDF do tipo" : "Exportar PDF"}
+          onPress={handleExportPdf}
+          loading={exporting}
+          disabled={exam.results_count === 0}
+        />
+      }
     >
       <View style={{ gap: 12 }}>
         <View className="flex-row flex-wrap" style={{ gap: 12 }}>
