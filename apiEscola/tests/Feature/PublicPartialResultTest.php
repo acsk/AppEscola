@@ -295,7 +295,7 @@ class PublicPartialResultTest extends TestCase
         $this->assertNotNull($publico->id);
     }
 
-    public function test_ranking_is_per_type_and_type_in_use_cannot_be_removed(): void
+    public function test_ranking_is_by_score_and_per_type_when_filtered_and_type_in_use_cannot_be_removed(): void
     {
         $exam = $this->createTypedExam();
         [$publico, $particular] = $exam->types;
@@ -303,13 +303,17 @@ class PublicPartialResultTest extends TestCase
         $this->postJson($this->url($exam), $this->payload($exam, [10, 20], ['student_name' => 'Ana Souza', 'type_id' => $particular->id]))->assertCreated();
 
         Sanctum::actingAs($this->admin);
-        $res = $this->getJson("/api/partial-exams/{$exam->id}/results")->assertOk();
-        // Cada um é o 1º do seu tipo.
-        $this->assertSame([1, 1], collect($res->json('body.data'))->pluck('position')->all());
+        // Sem filtro: maior nota primeiro e posição geral.
+        $this->getJson("/api/partial-exams/{$exam->id}/results")->assertOk()
+            ->assertJsonPath('body.data.0.student_name', 'Ana Souza')
+            ->assertJsonPath('body.data.0.position', 1)
+            ->assertJsonPath('body.data.1.position', 2);
 
-        $this->getJson("/api/partial-exams/{$exam->id}/results?type_id={$particular->id}")
+        // Filtrando o tipo: posição dentro do tipo.
+        $this->getJson("/api/partial-exams/{$exam->id}/results?type_id={$publico->id}")
             ->assertJsonCount(1, 'body.data')
-            ->assertJsonPath('body.data.0.type_name', 'Particular');
+            ->assertJsonPath('body.data.0.position', 1)
+            ->assertJsonPath('body.data.0.type_name', 'Público');
 
         $base = [
             'title' => 'CPM 2026', 'status' => 'open',

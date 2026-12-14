@@ -31,6 +31,11 @@ const PER_PAGE = 100; // máximo aceito pela API
 
 type Group = { title: string; rows: PartialExamResult[] };
 
+/** Posição dentro do grupo (já ordenado): notas iguais dividem a posição. */
+function positionsInGroup(rows: PartialExamResult[]): number[] {
+  return rows.map((row) => rows.filter((other) => other.total_score > row.total_score).length + 1);
+}
+
 /** Busca todas as páginas (a API limita 100 por página). */
 async function fetchAllResults(examId: number, typeId?: number): Promise<PartialExamResult[]> {
   const all: PartialExamResult[] = [];
@@ -133,6 +138,7 @@ export async function exportPartialExamResultsPdf(exam: PartialExam, typeId?: nu
   );
 
   groups.forEach((group) => {
+    const positions = positionsInGroup(group.rows);
     const pageHeight = doc.internal.pageSize.getHeight();
     if (cursorY > pageHeight - 40) {
       doc.addPage();
@@ -157,8 +163,8 @@ export async function exportPartialExamResultsPdf(exam: PartialExam, typeId?: nu
       head,
       body:
         group.rows.length > 0
-          ? group.rows.map((r) => [
-              `${r.position ?? "—"}º`,
+          ? group.rows.map((r, i) => [
+              `${positions[i]}º`,
               `${r.student_name}\nResp.: ${r.guardian_name}`,
               ...exam.subjects.map((s) => formatScore(r.scores[String(s.id)])),
               formatScore(r.total_score),

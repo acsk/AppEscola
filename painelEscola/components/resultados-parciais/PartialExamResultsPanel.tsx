@@ -167,7 +167,11 @@ export default function PartialExamResultsPanel({ exam, onChanged, setToast }: P
           ) : null}
         </View>
         {types.length > 0 ? (
-          <Text className="text-xs text-ink-subtle">A posição é contada entre alunos do mesmo tipo de prova.</Text>
+          <Text className="text-xs text-ink-subtle">
+            {typeId
+              ? "Posição contada entre alunos deste tipo de prova."
+              : "Posição geral, da maior para a menor nota. Escolha um tipo para ver a posição dentro dele."}
+          </Text>
         ) : null}
 
         {loading ? (

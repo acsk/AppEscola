@@ -115,14 +115,15 @@ class PartialExamService
     }
 
     /**
-     * Notas recebidas, com posição pela soma. A posição vale para a prova inteira
-     * (não só para a página ou a busca), e somas iguais dividem a posição.
+     * Notas recebidas, sempre da maior para a menor soma. Sem filtro, a posição é geral
+     * (a prova inteira); filtrando um tipo de prova, a posição é contada só dentro dele.
+     * A posição não depende da página nem da busca, e somas iguais dividem a posição.
      */
     public function results(PartialExam $exam, ?string $search, ?int $typeId, int $perPage): LengthAwarePaginator
     {
         $table = (new PartialExamResult)->getTable();
+        $sameType = $typeId ? "and better.partial_exam_type_id = {$table}.partial_exam_type_id" : '';
 
-        // Posição contada só entre alunos do mesmo tipo de prova (ou entre os sem tipo).
         $query = PartialExamResult::query()
             ->where('partial_exam_id', $exam->id)
             ->with(['scores', 'type'])
@@ -130,8 +131,7 @@ class PartialExamService
             ->selectRaw(
                 "(select count(*) from {$table} as better
                     where better.partial_exam_id = {$table}.partial_exam_id
-                      and (better.partial_exam_type_id = {$table}.partial_exam_type_id
-                           or (better.partial_exam_type_id is null and {$table}.partial_exam_type_id is null))
+                      {$sameType}
                       and better.total_score > {$table}.total_score) + 1 as position"
             );
 
@@ -141,7 +141,7 @@ class PartialExamService
 
         GridSearch::apply($query, $search, ['student_name', 'guardian_name']);
 
-        return $query->orderBy('partial_exam_type_id')->orderByDesc('total_score')->orderBy('student_name')->paginate($perPage);
+        return $query->orderByDesc('total_score')->orderBy('student_name')->orderBy('id')->paginate($perPage);
     }
 
     /** @return array<string, mixed> */
